@@ -1,18 +1,18 @@
 import SwiftUI
 import SiltCore
 
+/// A simulator or emulator in the main list.
 struct DeviceRow: View {
     let item: DiskItem
-    let trend: [Int64]?
-    let growth: (bytes: Int64, days: Int)?
+    let trend: [SizePoint]?
+    let growth: SizeChange?
+    let isGrowingFast: Bool
     let onSelect: () -> Void
-
-    @State private var isHovering = false
 
     var body: some View {
         Button(action: onSelect) {
             HStack(spacing: 10) {
-                Image(systemName: symbol)
+                Image(systemName: item.symbol)
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                     .frame(width: 16)
@@ -38,25 +38,19 @@ struct DeviceRow: View {
                 Spacer(minLength: 6)
 
                 if let trend {
-                    Sparkline(values: trend, tint: tint)
+                    Sparkline(points: trend, tint: tint)
                 }
 
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(Format.bytes(item.bytes))
                         .font(.system(size: 13, weight: .medium))
-                        .monospacedDigit()
-
                     if let growth, growth.bytes != 0 {
                         Text(Format.delta(growth.bytes))
                             .font(.system(size: 11))
-                            .monospacedDigit()
                             .foregroundStyle(tint)
-                    } else if item.isOrphan {
-                        Text("Unused")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color.green)
                     }
                 }
+                .monospacedDigit()
                 .frame(width: 72, alignment: .trailing)
 
                 Image(systemName: "chevron.right")
@@ -64,27 +58,72 @@ struct DeviceRow: View {
                     .foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .contentShape(Rectangle())
-            .background(isHovering ? Color.primary.opacity(0.07) : Color.clear)
+            .padding(.vertical, 6)
         }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
-        .help(item.orphanReason ?? item.path)
+        .buttonStyle(RowButtonStyle())
+        .help(hint)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(spoken)
+        .accessibilityAction { onSelect() }
     }
 
-    /// Anything gaining more than a gigabyte a week is worth flagging.
-    private var tint: Color {
-        guard let growth, growth.bytes > 0 else { return .secondary }
-        let perWeek = Double(growth.bytes) / Double(max(1, growth.days)) * 7
-        return perWeek > 1_000_000_000 ? .orange : .secondary
+    private var tint: Color { isGrowingFast ? .orange : .secondary }
+
+    private var hint: String {
+        if let reason = item.orphanReason { return reason }
+        guard isGrowingFast, let growth else { return item.lastUsedText }
+        let weekly = Int64(Double(growth.bytes) / Double(growth.days) * 7)
+        return "Growing by about \(Format.bytes(weekly)) a week"
     }
 
-    private var symbol: String {
-        switch item.kind {
-        case .simulator: return "iphone"
-        case .emulator: return "ipad.landscape"
-        case .runtime, .systemImage: return "square.stack.3d.up"
+    private var spoken: String {
+        var parts = [item.name, item.detail, Format.bytes(item.bytes)]
+        if item.isRunning { parts.append("running") }
+        if let growth, growth.bytes != 0 {
+            parts.append(Format.change(growth.bytes, over: growth.seconds).lowercasedFirst)
         }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// A plainer row for lists of related items, away from the main screen.
+struct ItemRow: View {
+    let item: DiskItem
+    let detail: String
+    let trailing: String
+    let onSelect: () -> Void
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 10) {
+                Image(systemName: item.symbol)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.name)
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Text(trailing)
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+        }
+        .buttonStyle(RowButtonStyle())
     }
 }

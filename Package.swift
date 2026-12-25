@@ -8,5 +8,6 @@ let package = Package(
         .target(name: "SiltCore"),
         .executableTarget(name: "Silt", dependencies: ["SiltCore"]),
         .testTarget(name: "SiltCoreTests", dependencies: ["SiltCore"]),
+        .testTarget(name: "SiltTests", dependencies: ["Silt", "SiltCore"]),
     ]
 )

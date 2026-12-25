@@ -1,38 +1,61 @@
 import SwiftUI
 import AppKit
+import SiltCore
 
-/// One series, so no legend — the caption above says what is plotted.
+/// One series, so no legend — the caption above says what is plotted. The
+/// filled area starts at zero, so half the height means half the size.
 struct GrowthChart: View {
-    let values: [Int64]
+    let points: [SizePoint]
     let tint: Color
 
+    private var peak: Int64 { points.map(\.bytes).max() ?? 0 }
+
     var body: some View {
+        VStack(spacing: 4) {
+            plot
+            HStack {
+                if let first = points.first, let last = points.last {
+                    Text(Format.day(first.date))
+                    Spacer()
+                    Text("Peak \(Format.bytes(peak))").monospacedDigit()
+                    Spacer()
+                    Text(Format.day(last.date).capitalized)
+                }
+            }
+            .font(.system(size: 10))
+            .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+    }
+
+    private var plot: some View {
         GeometryReader { geometry in
-            let points = plot(in: geometry.size)
+            let size = geometry.size
+            let line = points.plotted(
+                in: CGRect(x: 0, y: 6, width: size.width - 5, height: size.height - 7),
+                from: 0, to: peak
+            )
             ZStack {
                 Path { path in
-                    path.move(to: CGPoint(x: 0, y: geometry.size.height - 0.5))
-                    path.addLine(to: CGPoint(x: geometry.size.width, y: geometry.size.height - 0.5))
+                    path.move(to: CGPoint(x: 0, y: size.height - 0.5))
+                    path.addLine(to: CGPoint(x: size.width, y: size.height - 0.5))
                 }
                 .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
 
                 Path { path in
-                    guard let first = points.first, let last = points.last else { return }
-                    path.move(to: CGPoint(x: first.x, y: geometry.size.height))
-                    for point in points { path.addLine(to: point) }
-                    path.addLine(to: CGPoint(x: last.x, y: geometry.size.height))
+                    guard let first = line.first, let last = line.last else { return }
+                    path.move(to: CGPoint(x: first.x, y: size.height))
+                    line.forEach { path.addLine(to: $0) }
+                    path.addLine(to: CGPoint(x: last.x, y: size.height))
                     path.closeSubpath()
                 }
                 .fill(tint.opacity(0.12))
 
-                Path { path in
-                    guard let first = points.first else { return }
-                    path.move(to: first)
-                    for point in points.dropFirst() { path.addLine(to: point) }
-                }
-                .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                Path { $0.addLines(line) }
+                    .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
 
-                if let last = points.last {
+                if let last = line.last {
                     Circle()
                         .fill(tint)
                         .overlay(Circle().strokeBorder(Color(nsColor: .controlBackgroundColor), lineWidth: 2))
@@ -44,21 +67,8 @@ struct GrowthChart: View {
         .frame(height: 64)
     }
 
-    private func plot(in size: CGSize) -> [CGPoint] {
-        guard values.count > 1 else { return [] }
-
-        let minimum = values.min() ?? 0
-        let maximum = values.max() ?? 0
-        let span = max(Int64(1), maximum - minimum)
-
-        let topInset: CGFloat = 6
-        let usableHeight = max(1, size.height - topInset - 2)
-        let usableWidth = max(1, size.width - 6)
-
-        return values.enumerated().map { index, value in
-            let x = usableWidth * CGFloat(index) / CGFloat(values.count - 1)
-            let ratio = CGFloat(value - minimum) / CGFloat(span)
-            return CGPoint(x: x, y: topInset + usableHeight * (1 - ratio))
-        }
+    private var spoken: String {
+        guard let first = points.first, let last = points.last else { return "" }
+        return "From \(Format.bytes(first.bytes)) on \(Format.day(first.date)) to \(Format.bytes(last.bytes)), peaking at \(Format.bytes(peak))"
     }
 }

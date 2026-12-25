@@ -15,12 +15,25 @@ public struct DeviceScanner: Sendable {
     }
 
     /// Blocking. Call this off the main thread.
-    public func scanAll() -> [DiskItem] {
-        var items: [DiskItem] = []
+    public func scanAll() -> ScanResult {
+        var result = android.scan()
         if FileManager.default.fileExists(atPath: "/usr/bin/xcrun") {
-            items += simctl.scan()
+            let apple = simctl.scan()
+            result.items += apple.items
+            result.unread.formUnion(apple.unread)
         }
-        items += android.scan()
-        return items.sorted { $0.bytes > $1.bytes }
+        result.items.sort { $0.bytes > $1.bytes }
+        return result
+    }
+
+    /// One platform's devices as they are right now, without measuring them.
+    /// That takes a fraction of a second, where a scan takes a few. nil when
+    /// they could not be listed. Blocking, like `scanAll`.
+    public func devices(on platform: Platform) -> ScanResult? {
+        guard platform == .ios else { return android.currentDevices() }
+        // Not worth waiting for as long as a scan does.
+        var simctl = simctl
+        simctl.patience = min(simctl.patience, 10)
+        return simctl.currentDevices()
     }
 }

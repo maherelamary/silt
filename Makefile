@@ -2,7 +2,7 @@
 #
 #   make run        run from source while developing
 #   make app        build Silt.app (universal, signed)
-#   make install    build and install into /Applications
+#   make install    build, quit the running copy, install into /Applications
 #   make dmg        build the disk image you hand to someone
 #   make notarize   submit that disk image to Apple and staple the ticket
 #
@@ -32,6 +32,7 @@ app: ## Build $(APP_NAME).app
 	@Scripts/build-app.sh
 
 install: app ## Install into /Applications and launch
+	@Scripts/quit-app.sh
 	@rm -rf "/Applications/$(APP_NAME).app"
 # cp -R can drop the metadata a code signature covers; ditto does not.
 	@ditto "$(BUILD_DIR)/$(APP_NAME).app" "/Applications/$(APP_NAME).app"

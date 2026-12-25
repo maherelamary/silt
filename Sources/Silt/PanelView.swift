@@ -1,18 +1,45 @@
 import SwiftUI
 import AppKit
+import Combine
 import SiltCore
 
+/// Decides which screen is showing, and keeps the footer and the result of the
+/// last action in place underneath all of them.
 struct PanelView: View {
+
+    static let width: CGFloat = 400
 
     /// The scrolling region is pinned between these. The minimum matters as
     /// much as the maximum: without it the panel collapses to whatever the
     /// content happens to be, so folding the small items away made the whole
     /// window shrink. A steady height is easier to live with than one that
     /// jumps every scan.
-    static let listMinHeight: CGFloat = 380
-    static let listHeight: CGFloat = 520
+    nonisolated static let listMinHeight: CGFloat = 380
+
+    /// Tall enough for both platforms on most Macs, without running off the
+    /// bottom of a small screen. What is around the list is measured, because
+    /// a warning or the result of an action can add a lot to it. On a really
+    /// small screen even the minimum gives way.
+    static func listHeight(around: CGFloat, screen: CGFloat) -> CGFloat {
+        min(620, max(200, screen - around - 12))
+    }
 
     @ObservedObject var model: AppModel
+
+    /// Only a first guess, until the parts have been laid out once.
+    @State private var heightAroundList: CGFloat = 270
+
+    private var listHeight: CGFloat {
+        Self.listHeight(around: heightAroundList, screen: NSScreen.main?.visibleFrame.height ?? 900)
+    }
+
+    /// Any app will do: asking whether Xcode is running costs next to nothing.
+    /// The short delay is for one that is only just gone.
+    private static let appsChanged = [
+        NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
+    ].map { NSWorkspace.shared.notificationCenter.publisher(for: $0) }
+        .reduce(Empty().eraseToAnyPublisher()) { $0.merge(with: $1).eraseToAnyPublisher() }
+        .delay(for: .seconds(0.5), scheduler: RunLoop.main)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -22,278 +49,129 @@ struct PanelView: View {
                     .frame(minHeight: Self.listMinHeight)
             } else if let item = model.selectedItem {
                 DetailView(model: model, item: item)
+            } else if model.isReviewing {
+                ReviewView(model: model)
             } else {
-                list
+                StorageList(model: model)
             }
-            outcomeBanner
+            OutcomeBanner(model: model).countsAroundList()
             Divider()
-            footer
+            FooterView(model: model).countsAroundList()
         }
-        .frame(width: 400)
-        .onAppear {
-            if model.items.isEmpty { model.scan() }
-        }
-    }
-
-    // MARK: - List
-
-    private var list: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            Divider()
-
-            if model.items.isEmpty {
-                placeholder
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        section("iOS Simulators", platform: .ios)
-                        section("Android Emulators", platform: .android)
-                    }
-                    .padding(.bottom, 8)
-                }
-                .frame(minHeight: Self.listMinHeight, maxHeight: Self.listHeight)
-            }
+        .frame(width: Self.width)
+        .environment(\.listHeight, listHeight)
+        .onPreferenceChange(HeightAroundList.self) { heightAroundList = $0 }
+        .onReceive(Self.appsChanged) { _ in model.checkXcode() }
+        // The panel's view outlives the window closing, so `onAppear` alone is
+        // not a reliable sign that someone has just opened it.
+        .onAppear { model.scanIfStale() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            model.scanIfStale()
         }
     }
+}
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text("Simulators and emulators")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if model.isScanning {
-                    ProgressView().controlSize(.small)
-                }
-            }
+// MARK: - Height
 
-            Text(Format.bytes(model.total))
-                .font(.system(size: 40, weight: .semibold))
+/// Adds up everything on screen that does not scroll.
+private struct HeightAroundList: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value += nextValue() }
+}
 
-            if model.growthLast30Days > 0 {
-                Label(
-                    "\(Format.delta(model.growthLast30Days)) in the last 30 days",
-                    systemImage: "arrow.up.right"
-                )
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.orange)
-            } else {
-                Text("Growth appears once there are a few scans to compare")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-            }
+private struct ListHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat = PanelView.listMinHeight
+}
 
-            if model.reclaimable > 0 {
-                reclaimBanner
-            }
-        }
-        .padding(14)
+extension EnvironmentValues {
+    /// The most a scrolling list may take without pushing the rest of the
+    /// panel off the screen.
+    var listHeight: CGFloat {
+        get { self[ListHeightKey.self] }
+        set { self[ListHeightKey.self] = newValue }
     }
+}
 
-    private var reclaimBanner: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("\(Format.bytes(model.reclaimable)) in unused items")
-                .font(.system(size: 13, weight: .semibold))
-            Text("Nothing currently depends on these")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-        .padding(.top, 2)
+extension View {
+    func countsAroundList() -> some View {
+        background(GeometryReader { geometry in
+            Color.clear.preference(key: HeightAroundList.self, value: geometry.size.height)
+        })
     }
+}
 
-    @ViewBuilder
-    private func section(_ title: String, platform: Platform) -> some View {
-        let rows = model.rows(for: platform)
-        let isExpanded = model.expandedPlatforms.contains(platform)
+// MARK: - Shared pieces
 
-        if !rows.shown.isEmpty {
-            HStack {
-                Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(Format.bytes(model.total(for: platform)))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-                    .monospacedDigit()
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 11)
-            .padding(.bottom, 3)
+/// The way back from a screen. Escape does the same.
+struct BackButton: View {
+    let title: String
+    let action: () -> Void
 
-            ForEach(rows.shown) { item in
-                DeviceRow(
-                    item: item,
-                    trend: model.trend(for: item),
-                    growth: model.growth(for: item),
-                    onSelect: { model.select(item) }
-                )
-            }
-
-            if rows.hiddenCount > 0 {
-                foldRow(
-                    platform,
-                    label: "\(rows.hiddenCount) smaller items",
-                    trailing: Format.bytes(rows.hiddenBytes),
-                    symbol: "chevron.down"
-                )
-            } else if isExpanded {
-                foldRow(platform, label: "Show less", trailing: "", symbol: "chevron.up")
-            }
-        }
-    }
-
-    private func foldRow(_ platform: Platform, label: String, trailing: String, symbol: String) -> some View {
-        Button {
-            model.toggleExpansion(platform)
-        } label: {
-            HStack(spacing: 5) {
-                Text(label)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                Image(systemName: symbol)
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                Spacer()
-                if !trailing.isEmpty {
-                    Text(trailing)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
+                Text(title).font(.system(size: 12))
             }
             .contentShape(Rectangle())
-            .padding(.leading, 40)
-            .padding(.trailing, 14)
-            .padding(.vertical, 6)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.link)
+        .keyboardShortcut(.cancelAction)
+    }
+}
+
+struct SectionLabel: View {
+    let title: String
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Highlights a full-width row under the pointer.
+struct RowButtonStyle: ButtonStyle {
+    var cornerRadius: CGFloat = 0
+
+    func makeBody(configuration: Configuration) -> some View {
+        Row(configuration: configuration, cornerRadius: cornerRadius)
     }
 
-    private var placeholder: some View {
-        VStack(spacing: 8) {
-            if model.isScanning {
-                ProgressView().controlSize(.small)
-                Text("Scanning simulators and emulators")
-            } else {
-                Text("No simulators or emulators found")
-            }
-        }
-        .font(.system(size: 12))
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, minHeight: Self.listMinHeight)
-    }
+    private struct Row: View {
+        let configuration: Configuration
+        let cornerRadius: CGFloat
+        @State private var isHovering = false
 
-    // MARK: - Outcome
-
-    /// Sits above the footer rather than inside a screen, so a message about a
-    /// deleted item survives the navigation back to the list.
-    @ViewBuilder
-    private var outcomeBanner: some View {
-        if let outcome = model.outcome {
-            Divider()
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: symbol(for: outcome))
-                    .font(.system(size: 12))
-                    .foregroundStyle(tint(for: outcome))
-
-                Text(outcome.message)
-                    .font(.system(size: 11, design: message(outcome)))
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .lineLimit(4)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Spacer(minLength: 4)
-
-                Button {
-                    model.dismissOutcome()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
+        var body: some View {
+            configuration.label
+                .contentShape(Rectangle())
+                .background(
+                    Color.primary.opacity(configuration.isPressed ? 0.12 : isHovering ? 0.07 : 0),
+                    in: RoundedRectangle(cornerRadius: cornerRadius)
+                )
+                .onHover { isHovering = $0 }
         }
     }
+}
 
-    private func symbol(for outcome: AppModel.Outcome) -> String {
-        switch outcome {
-        case .rehearsed: return "text.viewfinder"
-        case .completed: return "checkmark.circle.fill"
-        case .failed:    return "exclamationmark.triangle.fill"
+extension DiskItem {
+    var symbol: String {
+        if isBase { return "square.stack.3d.up" }
+        switch form {
+        case .phone: return "iphone"
+        case .tablet: return platform == .ios ? "ipad" : "ipad.landscape"
+        case .foldable: return "rectangle.split.2x1"
+        case .watch: return "applewatch"
+        case .tv: return "tv"
+        case .headset: return "eyeglasses"
         }
     }
 
-    private func tint(for outcome: AppModel.Outcome) -> Color {
-        switch outcome {
-        case .rehearsed: return .secondary
-        case .completed: return .green
-        case .failed:    return .orange
-        }
-    }
-
-    /// The rehearsed command is literal text worth reading character by
-    /// character; the other two are prose.
-    private func message(_ outcome: AppModel.Outcome) -> Font.Design {
-        if case .rehearsed = outcome { return .monospaced }
-        return .default
-    }
-
-    // MARK: - Footer
-
-    private var footer: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
-                Text(model.lastScan.map { "Scanned " + Format.relativeTime(since: $0) } ?? "Not scanned yet")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-
-                Spacer()
-
-                Button("Rescan") { model.scan() }
-                    .buttonStyle(.link)
-                    .font(.system(size: 11))
-                    .disabled(model.isScanning)
-
-                Button("Quit") { NSApplication.shared.terminate(nil) }
-                    .buttonStyle(.link)
-                    .font(.system(size: 11))
-            }
-
-            HStack(spacing: 8) {
-                Toggle("Dry run", isOn: $model.dryRun)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 11))
-
-                if model.dryRun {
-                    Text("nothing is deleted")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                } else {
-                    Text("actions are live")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.orange)
-                }
-
-                Spacer()
-
-                if LoginItem.isAvailable {
-                    Toggle("Open at login", isOn: $model.opensAtLogin)
-                        .toggleStyle(.checkbox)
-                        .font(.system(size: 11))
-                }
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+    var lastUsedText: String {
+        lastUsed.map { "Last opened \(Format.day($0))" } ?? "Never opened"
     }
 }

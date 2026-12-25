@@ -173,7 +173,7 @@ The `.dmg` is what you hand to a person. It is the closest equivalent to an apk.
 All seven steps are wrapped up:
 
 ```sh
-make install     # steps 1-5, then copy to /Applications and launch
+make install     # steps 1-5, then quit the running copy, replace it and launch
 make dmg         # …plus step 7
 make notarize    # …plus step 6
 make run         # skip all of it, run from source while developing
