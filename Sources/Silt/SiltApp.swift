@@ -29,8 +29,10 @@ struct SiltApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        MenuBarExtra("Silt", systemImage: "internaldrive") {
+        MenuBarExtra {
             PanelView(model: appDelegate.model)
+        } label: {
+            Image(nsImage: MenuBarIcon.image).accessibilityLabel("Silt")
         }
         .menuBarExtraStyle(.window)
     }

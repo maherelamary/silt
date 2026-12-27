@@ -73,15 +73,21 @@ launch it.
 ## Step 4 — The icon
 
 macOS wants one `.icns` file containing the icon at every size from 16px to
-1024px, so it looks right in the menu bar, Finder list view, and Launchpad.
+1024px, so it looks right in Finder list view, Launchpad, and Get Info. The menu
+bar symbol is separate: `Sources/Silt/MenuBarIcon.swift` draws it in code.
 
-You do not draw ten images by hand. You put them in a folder named
+You do not build that file by hand. You put the images in a folder named
 `AppIcon.iconset` with exact filenames (`icon_16x16.png`, `icon_16x16@2x.png`,
 … `icon_512x512@2x.png`) and run Apple's converter:
 
 ```sh
 iconutil -c icns Resources/AppIcon.iconset -o build/Silt.app/Contents/Resources/AppIcon.icns
 ```
+
+Two sizes are left out on purpose: `icon_16x16.png` and `icon_32x32.png`. With
+either one there, macOS 27 shrinks the icon onto a grey plate at that size.
+Without them it scales a larger one down. `icon_16x16@2x.png` is a simpler
+drawing, because the full picture is too detailed to read that small.
 
 ## Step 5 — Signing
 
